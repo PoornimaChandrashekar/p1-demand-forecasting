@@ -1,0 +1,13 @@
+numpy
+pandas
+pyarrow
+scipy
+lightgbm
+statsforecast
+mlflow
+matplotlib
+tabulate
+fastapi
+uvicorn
+httpx
+pytest

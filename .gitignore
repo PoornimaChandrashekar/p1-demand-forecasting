@@ -226,3 +226,12 @@ data/
 *.csv
 .env
 kaggle.json
+
+data/
+artifacts/
+mlflow.db
+mlruns/
+lightning_logs/
+__pycache__/
+*.parquet
+*.zip
