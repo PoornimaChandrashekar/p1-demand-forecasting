@@ -4,8 +4,8 @@ Both are calibrated only on folds earlier than the fold being scored.
 """
 import numpy as np
 import pandas as pd
+import polars as pl
 from scipy import sparse
-from scipy.sparse.linalg import splu
 
 from . import config as C
 from .backtest import ets_forecast, origins
@@ -34,13 +34,24 @@ def conformal(pred, alpha=0.2):
     return pred
 
 
-def node_key(frame, cols, level):
-    if not cols:
-        return pd.Series(level, index=frame.index)
-    key = pd.Series(level, index=frame.index)
-    for c in cols:
-        key = key + "|" + frame[c].astype(str)
-    return key
+def node_expr(cols, level):
+    if not cols:        # one node; built from a column so that it has one value per row
+        return pl.col("store_id").is_not_null().replace_strict(
+            True, level, return_dtype=pl.String).alias("unique_id")
+    parts = [pl.lit(level)] + [pl.col(c).cast(pl.String) for c in cols]
+    return pl.concat_str(parts, separator="|").alias("unique_id")
+
+
+def mint_diag(yhat_agg, yhat_bottom, S_agg, w_agg, w_bottom):
+    """MinT with diagonal W, written so that only an (n_aggregates)^2 system is solved.
+
+    Same answer as S (S'W^-1 S)^-1 S'W^-1 yhat, but that form needs a dense
+    30,490 x 30,490 matrix when there is a "total" node. Returns the bottom level.
+    """
+    gap = yhat_agg - S_agg @ yhat_bottom                       # incoherence
+    M = (S_agg @ sparse.diags(w_bottom) @ S_agg.T).toarray() + np.diag(w_agg)
+    lam = np.linalg.solve(M, gap)
+    return yhat_bottom + w_bottom * (S_agg.T @ lam)
 
 
 def reconcile(pred, df):
@@ -48,52 +59,52 @@ def reconcile(pred, df):
     parts, resid = [], {}
     for fold, origin in enumerate(folds, 1):
         cur = pred[pred.fold == fold].copy()
-        series_ids = cur[cur.h == 1][["store_id", "item_id", "dept_id", "cat_id"]].reset_index(drop=True)
-        bottom = series_ids.store_id.astype(str) + "|" + series_ids.item_id.astype(str)
+        cur["uid"] = cur.store_id + "|" + cur.item_id
+        ids = cur[cur.h == 1][["uid", "store_id", "item_id", "dept_id", "cat_id"]].reset_index(drop=True)
+        bottom = ids.uid.to_numpy()
         n = len(bottom)
-        # Summing matrix for the aggregate nodes
+        ids_pl = pl.from_pandas(ids)
         names, blocks = [], []
         for level, cols in LEVELS.items():
-            codes, uniq = pd.factorize(node_key(series_ids, cols, level))
+            key = ids_pl.select(node_expr(cols, level))["unique_id"].to_numpy()
+            codes, uniq = pd.factorize(key)
             blocks.append(sparse.csr_matrix((np.ones(n), (codes, np.arange(n))), shape=(len(uniq), n)))
             names += list(uniq)
         S_agg = sparse.vstack(blocks).tocsr()
 
         # Independent base forecasts for the aggregates (ETS on aggregated history)
-        hist = df[df.week_idx <= origin]
-        agg = pd.concat([hist.assign(unique_id=node_key(hist, cols, level))
-                         .groupby(["unique_id", "ds"], as_index=False).sales.sum()
-                         for level, cols in LEVELS.items()]).rename(columns={"sales": "y"})
+        hist = df.filter((pl.col("week_idx") <= origin) & (pl.col("week_idx") > origin - C.TRAIN_WEEKS))
+        agg = pl.concat([hist.group_by(node_expr(cols, level), "ds").agg(y=pl.col("sales").sum())
+                         for level, cols in LEVELS.items()]).sort("unique_id", "ds").to_pandas()
         base_agg = ets_forecast(agg, C.H).set_index(["unique_id", "ds"]).ets
 
-        S = sparse.vstack([S_agg, sparse.identity(n)]).tocsr()
-        all_names = names + list(bottom)
         # Error variance per node from earlier folds, else the number of series under the node
-        structural = np.asarray(S.sum(axis=1)).ravel()
-        w = np.array([np.mean(resid[k]) if k in resid else s for k, s in zip(all_names, structural)])
-        w = np.maximum(w, 0.1)
-        Winv = sparse.diags(1 / w)
-        solver = splu((S.T @ Winv @ S).tocsc())
+        def weights(keys, structural):
+            w = [np.mean(resid[k]) if k in resid else v for k, v in zip(keys, structural)]
+            return np.maximum(np.array(w, float), 0.1)
+        w_agg = weights(names, np.asarray(S_agg.sum(axis=1)).ravel())
+        w_bot = weights(bottom, np.ones(n))
 
-        cur["uid"] = cur.store_id.astype(str) + "|" + cur.item_id.astype(str)
         for h, wk in cur.groupby("h"):
             wk = wk.set_index("uid").loc[bottom]
             ds = wk.ds.iloc[0]
-            yhat = np.concatenate([
-                base_agg.reindex([(k, ds) for k in names]).fillna(0).to_numpy(), wk.gbm.to_numpy()])
-            actual = np.asarray(S @ wk.y.to_numpy()).ravel()
-            mint = np.clip(solver.solve(S.T @ (Winv @ yhat)), 0, None)
-            methods = {"unreconciled": yhat, "bottom_up": S @ wk.gbm.to_numpy(), "mint_diag": S @ mint}
+            agg_hat = base_agg.reindex([(k, ds) for k in names]).fillna(0).to_numpy()
+            bot_hat, y = wk.gbm.to_numpy(), wk.y.to_numpy(float)
+            adj = np.clip(mint_diag(agg_hat, bot_hat, S_agg, w_agg, w_bot), 0, None)
+            actual = np.r_[S_agg @ y, y]
+            yhat = np.r_[agg_hat, bot_hat]
+            methods = {"unreconciled": yhat, "bottom_up": np.r_[S_agg @ bot_hat, bot_hat],
+                       "mint_diag": np.r_[S_agg @ adj, adj]}
             levels = [k.split("|")[0] for k in names] + ["item_store"] * n
             for m, f in methods.items():
-                parts.append(pd.DataFrame({"fold": fold, "level": levels, "method": m,
-                                           "y": actual, "f": np.asarray(f).ravel()}))
-            for k, e in zip(all_names, (actual - yhat) ** 2):
+                parts.append(pd.DataFrame({"fold": fold, "level": pd.Categorical(levels),
+                                           "method": m, "y": actual, "f": f}))
+            for k, e in zip(list(names) + list(bottom), (actual - yhat) ** 2):
                 resid.setdefault(k, []).append(e)
     res = pd.concat(parts)
     res = res[res.fold > C.CAL_FOLDS]
     return pd.DataFrame([{"level": lv, "method": m, "wape": wape(g.y, g.f), "bias": bias(g.y, g.f)}
-                         for (lv, m), g in res.groupby(["level", "method"], sort=False)])
+                         for (lv, m), g in res.groupby(["level", "method"], sort=False, observed=True)])
 
 
 def run():

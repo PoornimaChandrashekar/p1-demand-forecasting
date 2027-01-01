@@ -9,7 +9,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 
 from . import config as C
-from .features import FEATURES
+from .features import matrix
 
 app = FastAPI(title="SKU-store weekly demand forecast")
 
@@ -41,9 +41,9 @@ def forecast(store_id: str, item_id: str, price: Optional[float] = Query(None, g
         x["sell_price"] = price
         x["price_rel"] = np.minimum(price / ref, 1.0)
         x["price_change"] = price / x.price_origin - 1
-    mean = np.clip(models["mean"].predict(x[FEATURES]), 0, None)
+    mean = np.clip(models["mean"].predict(matrix(x)), 0, None)
     q = np.sort(np.clip(np.column_stack(
-        [models[f"q{int(a * 100)}"].predict(x[FEATURES]) for a in C.QUANTILES]), 0, None), axis=1)
+        [models[f"q{int(a * 100)}"].predict(matrix(x)) for a in C.QUANTILES]), 0, None), axis=1)
     weeks = []
     for i, row in enumerate(x.itertuples()):
         quant = {f"q{int(a * 100)}": round(float(q[i, j]), 2) for j, a in enumerate(C.QUANTILES)}
