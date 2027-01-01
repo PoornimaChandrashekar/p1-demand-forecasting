@@ -1,4 +1,4 @@
-# Weekly SKU-store demand and profit forecasting (M5 Walmart)
+# M5 Walmart - Weekly SKU-store demand and profit forecasting 
 
 Forecasts weekly unit demand for **30,490 item-store series**, 4 weeks ahead, and turns the forecast
 into a suggested order-up-to level.
