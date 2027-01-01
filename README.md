@@ -4,8 +4,7 @@ Forecasts weekly unit demand for **30,490 item-store series**, 4 weeks ahead, an
 into a suggested order-up-to level.
 
 **Documents:** [Business summary](docs/BUSINESS_SUMMARY.md) ·
-[Talking points](docs/TALKING_POINTS.md) · [Full results](reports/results.md) ·
-[Step-by-step guide](docs/GUIDE.md)
+· [Full results](reports/results.md) 
 
 ## Results
 Four rolling 4-week windows, 487,796 forecasts, all series. Negative bias means under-forecasting.
@@ -22,7 +21,7 @@ Four rolling 4-week windows, 487,796 forecasts, all series. Negative bias means 
 Ordering up to the LightGBM q75 forecast gave a 90.3% fill rate and about **6% lower simulated
 inventory cost than ETS with a tuned safety buffer**.
 
-![Inventory cost with and without a safety buffer](reports/linkedin_chart.png)
+![Inventory cost with and without a safety buffer](reports/inventory_cost.png)
 
 ## How it works
 ```mermaid
