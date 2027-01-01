@@ -79,6 +79,19 @@ After the download: `git add reports && git commit -m Results && git push`.
 ## Step 10. Write up
 Fill in `docs/BUSINESS_SUMMARY.md`, `docs/LINKEDIN_POST.md` and `docs/TALKING_POINTS.md`.
 
-## Scaling up
-Start with the default (3 stores, 500 items). Then try `N_ITEMS=1500`, then more stores.
-The full 30,490 series will likely run out of memory with this pandas code.
+## Running all 30,490 series
+1. Run the sample first (`FULL = False`) so that errors show up quickly.
+2. Set `FULL = True`, then use Save Version -> Save & Run All so it runs without your browser open.
+   For the first full run, remove or skip the neural cells.
+3. Each finished fold is saved in `artifacts/folds/`. An interrupted interactive session can rerun
+   the backtest cell and continue. A new session starts empty unless you saved those files.
+   A failed Save Version may not keep them, so you can also run fold by fold interactively and
+   download the folder.
+4. Out of memory: lower `MAX_TRAIN_ROWS` (try 3000000). Too slow: lower `LGB_ROUNDS` (try 250).
+   Checkpoints are only reused when data and these settings are unchanged.
+
+What changes at full scale, and belongs in your write-up:
+- Training uses the last 156 weeks, sampled to at most 6 million rows. ETS uses the same 156 weeks.
+- Tables of predictions and the API still use pandas, because they are small.
+- The neural step is the least tested. Consider running it on the sample only, and compare it
+  with GBM from that same sample run.

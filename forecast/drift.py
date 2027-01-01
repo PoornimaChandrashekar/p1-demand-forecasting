@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import polars as pl
 from scipy.stats import ks_2samp
 
 from . import config as C
@@ -22,14 +23,14 @@ def psi(ref, cur, bins=10):
 
 
 def run():
-    df = add_base(get_weekly())
-    df = df[df.sales.notna()]
-    last = df.week_idx.max()
-    cur = df[df.week_idx > last - 4]
-    ref = df[(df.week_idx > last - 56) & (df.week_idx <= last - 52)]  # same season a year ago
+    df = add_base(get_weekly()).filter(pl.col("sales").is_not_null())
+    last = df["week_idx"].max()
+    cur = df.filter(pl.col("week_idx") > last - 4)
+    ref = df.filter((pl.col("week_idx") > last - 56)          # same season a year ago
+                    & (pl.col("week_idx") <= last - 52))
     report = {"features": {}}
     for f in ["sales", "mean_13", "zero_share_13", "price_rel", "sell_price"]:
-        a, b = ref[f].dropna(), cur[f].dropna()
+        a, b = ref[f].drop_nulls().to_numpy(), cur[f].drop_nulls().to_numpy()
         report["features"][f] = {"psi": round(psi(a, b), 4), "ks": round(float(ks_2samp(a, b).statistic), 4)}
     reasons = [f"PSI > 0.2 on {f}" for f, v in report["features"].items() if v["psi"] > 0.2]
     ppath = C.ART / "predictions.parquet"

@@ -3,6 +3,7 @@ import argparse
 import time
 
 import pandas as pd
+import polars as pl
 
 from . import config as C
 from .backtest import origins
@@ -19,18 +20,19 @@ def run(max_steps=500, budget_min=90):
     from neuralforecast.models import LSTM, NBEATS
 
     t0 = time.time()
-    df = add_base(get_weekly())
-    panel = pd.DataFrame({"unique_id": df.store_id.astype(str) + "|" + df.item_id.astype(str),
-                          "ds": df.ds, "y": df.sales, "week_idx": df.week_idx,
-                          **{c: df[c].astype(float) for c in EXOG}})
+    weekly = get_weekly()
+    panel = add_base(weekly).select(
+        unique_id=pl.col("store_id").cast(pl.String) + "|" + pl.col("item_id").cast(pl.String),
+        ds="ds", y="sales", week_idx="week_idx",
+        **{c: pl.col(c).cast(pl.Float32) for c in EXOG}).to_pandas()
     out, done = [], []
-    for fold, origin in enumerate(origins(df), 1):
+    for fold, origin in enumerate(origins(weekly), 1):
         if fold <= C.CAL_FOLDS:
             continue
         if (time.time() - t0) / 60 > budget_min:
             print("Time box reached; stopping. Report only the folds that finished.")
             break
-        train = panel[panel.week_idx <= origin].drop(columns="week_idx")
+        train = panel[(panel.week_idx <= origin) & (panel.week_idx > origin - C.TRAIN_WEEKS)].drop(columns="week_idx")
         future = panel[(panel.week_idx > origin) & (panel.week_idx <= origin + C.H)
                        & panel.unique_id.isin(train.unique_id)]
         common = dict(h=C.H, input_size=52, loss=MAE(), max_steps=max_steps, scaler_type="robust",

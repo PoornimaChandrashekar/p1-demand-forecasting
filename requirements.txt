@@ -1,4 +1,5 @@
 numpy
+polars>=1.21
 pandas
 pyarrow
 scipy

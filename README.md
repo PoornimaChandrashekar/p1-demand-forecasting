@@ -39,6 +39,8 @@ Thresholds are common starting points, not tuned values. KS is reported for info
 - M5 has no cost data, so profit and inventory costs use assumed margins.
 - Zero sales may be stockouts, so demand is censored and may be underestimated.
 - The inventory simulation has zero lead time and starts each window empty.
-- Default run is a sample: 3 stores, 500 items.
+- Default run is a sample: 3 stores, 500 items. `STORES=all N_ITEMS=0` runs all 30,490 series.
 
-**Status:** 
+## Scale
+Polars builds the weekly table and features. LightGBM trains on the last 156 weeks, sampled to
+at most 6 million rows. MinT solves a system sized by the number of aggregates, not series.
